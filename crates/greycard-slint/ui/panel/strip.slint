@@ -4,9 +4,47 @@
 
 import { Theme } from "../theme.slint";
 import { StripPlace, Thumb, ThumbCell } from "../structs.slint";
+import { IconButton } from "../kit/mod.slint";
 import { CellFit, CellFlag, CellStars, FrameDrag, KindPill, MarkFit, NameTip, ScrollBand, ThumbMarks, ThumbStack, ThumbTag } from "../controls.slint";
 
+// The strip's head when it runs down the window's left side: how many
+// frames it holds, and the button that puts it away.
+export component FilmstripHead inherits Rectangle {
+    in property <int> thumb-count;
+    in property <int> set-count;
+    callback collapse-strip();
+    background: Theme.base;
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+    HorizontalLayout {
+        padding-left: Theme.space-2;
+        spacing: Theme.space-1;
+        Text {
+            text: root.set-count > 1
+                ? @tr("{n} selected" | "{n} selected" % root.set-count)
+                : @tr("{n} frame" | "{n} frames" % root.thumb-count);
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        IconButton {
+            width: Theme.icon + 2 * Theme.space-1 + 6px;
+            height: parent.height;
+            icon: @image-url("../icons/panel-left-close.svg");
+            icon-size: Theme.icon;
+            // The filmstrip's bar: the button that shuts it
+            label: @tr("Hide filmstrip");
+            tip: @tr("Hide filmstrip");
+            clicked => { root.collapse-strip(); }
+        }
+    }
+}
+
 export component Filmstrip inherits Rectangle {
+    /// Down the window's side rather than along its foot: the cells one
+    /// under another, each place's `x` how far down it is.
+    in property <bool> upright: false;
     /// Filename of the hovered thumbnail, or empty when none is hovered.
     in-out property <string> hovered-name;
     /// Every row; the cells are drawn from `cells`, the rows on screen
@@ -55,8 +93,10 @@ export component Filmstrip inherits Rectangle {
         if (self.menu-at >= 0 && self.menu-at < self.thumbs.length) {
             let p = self.strip-place(self.menu-at, self.shape);
             self.frame-menu(self.menu-at,
-                strip.absolute-position.x + strip.content-x + p.x + p.width / 2,
-                strip.absolute-position.y + strip.height / 2);
+                strip.absolute-position.x
+                    + (self.upright ? strip.width / 2 : strip.content-x + p.x + p.width / 2),
+                strip.absolute-position.y
+                    + (self.upright ? strip.content-y + p.x + self.cell-h / 2 : strip.height / 2));
         }
     }
     in property <int> meta-stars;
@@ -82,15 +122,15 @@ export component Filmstrip inherits Rectangle {
     in property <length> strip-foot;
     /// Scroll the strip by a wheel's delta, kept within its ends.
     function strip-scroll(by: length) {
-        strip.content-x = min(0px, max(strip.width - strip.content-width, strip.content-x + by));
+        root.along-to(min(0px, max(root.view-len - root.content-len, root.along + by)));
     }
     /// How far the strip can be scrolled: the row less what is on
     /// screen, the bar's range.
-    property <length> strip-max: max(0px, strip.content-width - strip.width);
+    property <length> strip-max: max(0px, root.content-len - root.view-len);
     /// Scroll the strip to `to` along the row, held to its range: the
     /// bar's drag and its track.
     function strip-scroll-to(to: length) {
-        strip.content-x = -clamp(to, 0px, root.strip-max);
+        root.along-to(-clamp(to, 0px, root.strip-max));
     }
     callback strip-relay();
     callback strip-renew();
@@ -104,8 +144,19 @@ export component Filmstrip inherits Rectangle {
     in-out property <bool> bar-awake;
     // The Flickable's scroll and extent, for App's reveal and report,
     // which read and set them through this component's id.
-    in-out property <length> content-x <=> strip.content-x;
-    out property <length> content-width: strip.content-width;
+    // Along the strip, whichever way it runs.
+    out property <length> along: root.upright ? strip.content-y : strip.content-x;
+    out property <length> content-len: root.upright ? strip.content-height : strip.content-width;
+    out property <length> view-len: root.upright ? strip.height : strip.width;
+    public function along-to(to: length) {
+        if (root.upright) {
+            strip.content-x = 0px;
+            strip.content-y = to;
+        } else {
+            strip.content-y = 0px;
+            strip.content-x = to;
+        }
+    }
 
     height: root.strip-pad + root.cell-h + root.strip-foot;
     // A list of another length: the window lays the strip out afresh
@@ -115,7 +166,8 @@ export component Filmstrip inherits Rectangle {
     property <int> count: root.thumbs.length;
     changed count => { root.strip-renew(); }
     background: Theme.surface;
-    Rectangle { y: 0; height: 1px; width: 100%; background: Theme.border; }
+    if !root.upright: Rectangle { y: 0; height: 1px; width: 100%; background: Theme.border; }
+    if root.upright: Rectangle { x: parent.width - 1px; width: 1px; background: Theme.border; }
     // A wheel over the strip scrolls it sideways. Slint's
     // Flickable only takes a wheel along an axis it can
     // move, and this one moves in x alone, so the vertical
@@ -133,19 +185,21 @@ export component Filmstrip inherits Rectangle {
             return accept;
         }
         strip := Flickable {
-            content-width: max(self.width, root.strip-length(root.shape));
+            content-width: root.upright ? self.width : max(self.width, root.strip-length(root.shape));
             // No room to move in y, or the Flickable takes the
             // vertical wheel for itself: its content would
             // otherwise be the row's preferred height, a few
             // pixels taller than the strip, and a wheel would
             // nudge the thumbnails up instead of along.
-            content-height: self.height;
+            content-height: root.upright ? max(self.height, root.strip-length(root.shape)) : self.height;
             // Disable mouse-drag panning so clicking a thumbnail always
             // selects; wheel, trackpad, scrollbar, and touch still scroll.
             mouse-drag-pan-enabled: false;
             changed content-x => { root.strip-report(); }
+            changed content-y => { root.strip-report(); }
             // The first layout, and a new width.
-            changed width => { root.strip-relay(); }
+            changed width => { if (!root.upright) { root.strip-relay(); } }
+            changed height => { if (root.upright) { root.strip-relay(); } }
             // An open stack's band, as the grid draws one: a ground
             // under each member's cell, reaching half the gap to its
             // neighbors so the run reads as one, its ends rounded.
@@ -156,14 +210,14 @@ export component Filmstrip inherits Rectangle {
                 property <bool> last: c.thumb.stack-place == c.thumb.stack;
                 property <length> reach: 4px;
                 visible: c.thumb.stack > 1 && c.thumb.stack-open;
-                x: self.p.x - self.reach;
-                y: root.strip-pad - self.reach;
+                x: (root.upright ? root.strip-pad : self.p.x) - self.reach;
+                y: (root.upright ? self.p.x : root.strip-pad) - self.reach;
                 width: self.p.width + 2 * self.reach;
                 height: root.cell-h + 2 * self.reach;
                 background: Theme.border;
                 border-top-left-radius: self.first ? Theme.radius-md : 0;
-                border-bottom-left-radius: self.first ? Theme.radius-md : 0;
-                border-top-right-radius: self.last ? Theme.radius-md : 0;
+                border-bottom-left-radius: (root.upright ? self.last : self.first) ? Theme.radius-md : 0;
+                border-top-right-radius: (root.upright ? self.first : self.last) ? Theme.radius-md : 0;
                 border-bottom-right-radius: self.last ? Theme.radius-md : 0;
             }
             // Each cell where its row puts it, its picture's shape at
@@ -175,8 +229,8 @@ export component Filmstrip inherits Rectangle {
                 property <int> i: c.row;
                 property <Thumb> t: c.thumb;
                 property <StripPlace> p: root.strip-place(self.i, root.shape);
-                x: self.p.x;
-                y: root.strip-pad;
+                x: root.upright ? root.strip-pad : self.p.x;
+                y: root.upright ? self.p.x : root.strip-pad;
                 width: self.p.width;
                 height: root.cell-h;
                 // The current frame, and the set it is one of: every
@@ -329,7 +383,7 @@ export component Filmstrip inherits Rectangle {
                     pointer-x: tt.mouse-x;
                     pointer-y: tt.mouse-y;
                     downs: tt.downs;
-                    scroll: strip.content-x;
+                    scroll: root.along;
                     quiet: root.menu-shown();
                 }
                 // A rest on the cell says its file's name and when it
@@ -349,7 +403,7 @@ export component Filmstrip inherits Rectangle {
                     pointer-x: tt.mouse-x;
                     pointer-y: tt.mouse-y;
                     downs: tt.downs;
-                    scroll: strip.content-x;
+                    scroll: root.along;
                     quiet: root.menu-shown();
                 }
                 // `clicked` carries no modifiers, so the press
@@ -540,12 +594,13 @@ export component Filmstrip inherits Rectangle {
     // band, so its track never covers a frame's ring and a frame keeps
     // every pixel of its click. The thumb keeps its 4 px from the foot.
     scroll-bar := ScrollBand {
-        horizontal: true;
-        y: parent.height - root.strip-foot;
-        width: parent.width;
-        height: root.strip-foot;
+        horizontal: !root.upright;
+        x: root.upright ? parent.width - root.strip-foot : 0px;
+        y: root.upright ? 0px : parent.height - root.strip-foot;
+        width: root.upright ? root.strip-foot : parent.width;
+        height: root.upright ? parent.height : root.strip-foot;
         label: @tr("Strip scroll");
-        scroll: -strip.content-x;
+        scroll: -root.along;
         max: root.strip-max;
         awake <=> root.bar-awake;
         scroll-to(to) => { root.strip-scroll-to(to); }

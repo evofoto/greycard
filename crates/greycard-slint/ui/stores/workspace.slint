@@ -1,0 +1,28 @@
+// The workspace as the user lays it out: where the modules and the
+// filmstrip go, and which tabs and sections Develop shows. Filled by
+// `panel::workspace` and read by the top bar's menu and by `App`.
+
+import { WorkspacePart } from "../structs.slint";
+
+export global WorkspaceState {
+    /// The modules in the top bar rather than in the left strip.
+    in property <bool> modules-top;
+    /// The filmstrip down the left side rather than along the foot.
+    in property <bool> strip-left;
+    /// Every tab and section that can be put away, in the panel's
+    /// first order, a heading's row among them where a group starts.
+    in property <[WorkspacePart]> parts;
+    /// How many are put away.
+    in property <int> away-count;
+    /// Moves on with each change, so a binding that asks `away` asks
+    /// again.
+    in property <int> revision;
+    /// Whether the section `name` of `view` is put away.
+    pure callback away(view: string, name: string, revision: int) -> bool;
+    /// One part shown or put away, by its key.
+    callback part-toggled(key: string);
+    callback modules-toggled();
+    callback strip-toggled();
+    /// Every part shown again.
+    callback show-all();
+}

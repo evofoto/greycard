@@ -180,7 +180,14 @@ pub(crate) fn show_tool_dots(st: &crate::State, app: &App, edit: &greycard_edit:
                 .file_at(c)
                 .and_then(|f| st.from_row.get(f))
                 .and_then(|r| r.iso);
+            // The dots go by the strip's own rows, which leave out the
+            // tabs the workspace has put away.
             tool_dots(edit, path, iso)
+                .into_iter()
+                .zip(DEVELOP_TOOLS)
+                .filter(|(_, t)| !crate::panel::workspace::away(app, "tool", t.id))
+                .map(|(dot, _)| dot)
+                .collect()
         }
         None => Vec::new(),
     };
@@ -190,11 +197,22 @@ pub(crate) fn show_tool_dots(st: &crate::State, app: &App, edit: &greycard_edit:
     }
 }
 
+/// Develop's tools the workspace keeps on show, in their first order.
+pub(crate) fn show_develop_tools(app: &App) {
+    let shown: Vec<Entry> = DEVELOP_TOOLS
+        .iter()
+        .filter(|t| !crate::panel::workspace::away(app, "tool", t.id))
+        .copied()
+        .collect();
+    app.set_develop_tools(model(&shown));
+}
+
 /// Populate the module and tool strip models on the window in the active language.
 pub(crate) fn show(app: &App) {
     app.set_module_entries(model(MODULES));
     app.set_module_foot(model(MODULE_FOOT));
-    app.set_develop_tools(model(DEVELOP_TOOLS));
+    crate::panel::workspace::show(app);
+    show_develop_tools(app);
     app.set_develop_tool_foot(model(DEVELOP_TOOL_FOOT));
     app.set_library_tools(model(LIBRARY_TOOLS));
     app.set_view_keys(view_keys());

@@ -1839,6 +1839,13 @@ pub(crate) fn strip_layout(app: &App) {
             None => app.invoke_strip_hold(app.get_strip_scroll()),
         }
     });
+    // The strip turned between the window's foot and its side.
+    let weak = app.as_weak();
+    app.on_strip_turned(move || {
+        if let Some(app) = weak.upgrade() {
+            cells::renumber(&app);
+        }
+    });
     let weak = app.as_weak();
     app.on_strip_place(move |row, _| {
         weak.upgrade()
@@ -1848,7 +1855,7 @@ pub(crate) fn strip_layout(app: &App) {
                 let (inset, photo) = layout.photo(row)?;
                 Some(StripPlace {
                     x,
-                    width,
+                    width: layout.across().unwrap_or(width),
                     inset,
                     photo,
                 })

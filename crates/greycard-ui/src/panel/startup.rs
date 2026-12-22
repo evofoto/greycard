@@ -655,6 +655,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     crate::panel::crop::show_aspects(&app, &remembered.crop_saved_aspects);
     app.set_one_section(remembered.one_section);
     app.set_strip_centered(remembered.strip_centered);
+    crate::panel::workspace::restore(&app, &remembered);
     app.set_filter_bar(remembered.filter_bar);
     crate::panel::filter_columns::show_tabs(&app, &remembered);
     app.set_actual_pixels(remembered.actual_pixels);
@@ -2848,6 +2849,9 @@ fn merged(
         profiles_all_cameras,
         one_section,
         strip_centered,
+        modules_top,
+        strip_left,
+        parts_away,
         exported,
         export_recent_presets,
         edit_in,
@@ -2949,6 +2953,9 @@ fn merged(
     settings.shared.models_folder = models_folder;
     settings.one_section = one_section;
     settings.strip_centered = strip_centered;
+    settings.modules_top = modules_top;
+    settings.strip_left = strip_left;
+    settings.parts_away = parts_away;
     settings.exported = exported;
     settings.export_recent_presets = export_recent_presets;
     settings.edit_in = edit_in;
@@ -3288,6 +3295,10 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         one_section: false,
         // Written as the switch is flipped; the caller keeps the file's.
         strip_centered: false,
+        // Written as the workspace menu changes; the caller keeps the file's.
+        modules_top: false,
+        strip_left: false,
+        parts_away: Vec::new(),
         grid_cell: app.get_grid_cell(),
         // Written as the switch is flipped; the caller keeps the file's.
         grid_wheel: true,

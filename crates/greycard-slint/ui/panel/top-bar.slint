@@ -8,8 +8,10 @@
 
 import { PopMenu, PopItem, PopLine, PopSub, PopHead } from "../kit/menu.slint";
 import { Theme } from "../theme.slint";
-import { JobRow } from "../structs.slint";
+import { JobRow, SidebarEntry } from "../structs.slint";
 import { ExportMenuState } from "../stores/export-menu.slint";
+import { WorkspaceState } from "../stores/workspace.slint";
+import { Switch } from "../kit/toggle.slint";
 import { PanelButton } from "../kit/button.slint";
 import { ScrollPane } from "../kit/scroll.slint";
 import { StripIcon, StripCard } from "sidebars.slint";
@@ -82,7 +84,106 @@ component JobsButton inherits Rectangle {
     }
 }
 
+// One row of the workspace menu: a name at the left and its switch at
+// the right. A click anywhere on the row flips it.
+component WorkspaceRow inherits Rectangle {
+    in property <string> label;
+    in property <bool> on;
+    callback toggled();
+    height: 28px;
+    border-radius: Theme.radius-sm;
+    background: ta.has-hover ? Theme.hover : transparent;
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.toggled(); }
+    }
+    HorizontalLayout {
+        padding-left: Theme.space-1;
+        padding-right: Theme.space-1;
+        spacing: Theme.space-2;
+        Text {
+            text: root.label;
+            color: root.on ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+            accessible-role: none;
+        }
+        switch := Switch {
+            y: (parent.height - self.height) / 2;
+            label: root.label;
+            checked: root.on;
+            // The switch flips itself: put back to what the owner says.
+            toggled => {
+                root.toggled();
+                self.checked = root.on;
+            }
+        }
+    }
+    changed on => { switch.checked = root.on; }
+}
+
+// A module in the top bar, with its name beside its icon, as the left
+// strip's buttons are without.
+component ModuleButton inherits Rectangle {
+    in property <SidebarEntry> entry;
+    in property <bool> lit;
+    in property <bool> checkable: true;
+    callback chosen(string);
+    width: row.preferred-width;
+    height: Theme.strip-button;
+    border-radius: Theme.radius-md;
+    background: root.lit ? Theme.selection : (ta.has-hover ? Theme.hover : transparent);
+    animate background { duration: Theme.quick; }
+    accessible-role: button;
+    accessible-id: root.entry.id;
+    accessible-label: root.entry.name;
+    accessible-checkable: root.checkable;
+    accessible-checked: root.checkable && root.lit;
+    accessible-description: root.entry.key;
+    accessible-action-default => { root.chosen(root.entry.id); }
+    row := HorizontalLayout {
+        padding-left: Theme.space-2;
+        padding-right: Theme.space-3;
+        spacing: Theme.space-2;
+        Image {
+            source: root.entry.icon;
+            colorize: root.lit ? Theme.text-strong : (ta.has-hover ? Theme.text : Theme.text-secondary);
+            width: Theme.strip-icon;
+            height: Theme.strip-icon;
+            y: (parent.height - self.height) / 2;
+        }
+        Text {
+            text: root.entry.name;
+            color: root.lit ? Theme.text-strong : (ta.has-hover ? Theme.text : Theme.text-secondary);
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.chosen(root.entry.id); }
+    }
+}
+
 export component TopBar inherits Rectangle {
+    /// The left strip's modules and Settings, drawn here when the
+    /// workspace has them in this bar.
+    in property <[SidebarEntry]> modules;
+    in property <[SidebarEntry]> module-foot;
+    in property <string> module-lit;
+    callback module-chosen(string);
+    /// The window's height, which the workspace menu keeps within.
+    in property <length> window-height: 800px;
+    in-out property <bool> workspace-shown;
+    changed workspace-shown => {
+        if (self.workspace-shown) {
+            self.workspace-shown = false;
+            workspace-menu.show();
+        }
+    }
     /// The jobs list, its count running, a failure among it, and the
     /// share of the running work done (-1 for none).
     in property <[JobRow]> jobs;
@@ -219,6 +320,19 @@ export component TopBar inherits Rectangle {
             enabled: root.forward-on;
             chosen => { root.visit(false); }
         }
+        if WorkspaceState.modules-top: Rectangle { width: Theme.space-2; }
+        for e in WorkspaceState.modules-top ? root.modules : []: ModuleButton {
+            y: (parent.height - self.height) / 2;
+            entry: e;
+            lit: e.id == root.module-lit;
+            chosen(id) => { root.module-chosen(id); }
+        }
+        for e in WorkspaceState.modules-top ? root.module-foot : []: ModuleButton {
+            y: (parent.height - self.height) / 2;
+            entry: e;
+            checkable: false;
+            chosen(id) => { root.module-chosen(id); }
+        }
     }
     right-row := HorizontalLayout {
         alignment: end;
@@ -263,6 +377,21 @@ export component TopBar inherits Rectangle {
                 height: 16px;
                 background: Theme.border;
             }
+        }
+        workspace-button := StripIcon {
+            y: (parent.height - self.height) / 2;
+            entry: {
+                id: "workspace",
+                // Top bar button that opens the workspace menu
+                name: @tr("Customize workspace"),
+                key: "",
+                icon: @image-url("../icons/columns-3.svg"),
+            };
+            checkable: false;
+            expandable: true;
+            card-below: true;
+            lit: workspace-menu.is-open;
+            chosen => { workspace-menu.show(); }
         }
         if root.update-version != "": Rectangle {
             y: (parent.height - self.height) / 2;
@@ -330,6 +459,75 @@ export component TopBar inherits Rectangle {
                             job: job;
                             stopped(id) => { root.job-stopped(id); }
                             dismissed(id) => { root.job-dismissed(id); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // The workspace menu: where the bars go, and every tab and section
+    // of Develop with a switch.
+    workspace-menu := PopupWindow {
+        width: min(300px, root.width - 2 * Theme.space-2);
+        x: root.width - self.width - Theme.space-2;
+        y: root.height + Theme.space-1;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: Theme.raised;
+            border-radius: Theme.radius-lg;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000080;
+            VerticalLayout {
+                padding: Theme.space-3;
+                ScrollPane {
+                    height: min(workspace-rows.preferred-height, max(120px, root.window-height - root.height - 48px));
+                    workspace-rows := VerticalLayout {
+                        padding-right: Theme.space-3;
+                        spacing: Theme.space-1;
+                        Text {
+                            // Workspace menu: over where the bars go
+                            text: @tr("LAYOUT");
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                            font-weight: Theme.weight-semibold;
+                            height: 24px;
+                            vertical-alignment: center;
+                        }
+                        modules-toggle := WorkspaceRow {
+                            // Workspace menu: Library, Develop, and Settings
+                            label: @tr("Modules in the top bar");
+                            on: WorkspaceState.modules-top;
+                            toggled => { WorkspaceState.modules-toggled(); }
+                        }
+                        strip-toggle := WorkspaceRow {
+                            // Workspace menu: down the side, not along the foot
+                            label: @tr("Filmstrip on the left");
+                            on: WorkspaceState.strip-left;
+                            toggled => { WorkspaceState.strip-toggled(); }
+                        }
+                        for part in WorkspaceState.parts: VerticalLayout {
+                            if part.heading: Text {
+                                text: part.name;
+                                color: Theme.text-muted;
+                                font-size: Theme.font-xs;
+                                font-weight: Theme.weight-semibold;
+                                height: 30px;
+                                vertical-alignment: bottom;
+                            }
+                            if !part.heading: part-toggle := WorkspaceRow {
+                                label: part.name;
+                                on: part.on;
+                                toggled => { WorkspaceState.part-toggled(part.key); }
+                            }
+                        }
+                        Rectangle { height: Theme.space-1; }
+                        show-all-button := PanelButton {
+                            // Workspace menu: every tab and section back
+                            text: @tr("Show all");
+                            enabled: WorkspaceState.away-count > 0;
+                            clicked => { WorkspaceState.show-all(); }
                         }
                     }
                 }

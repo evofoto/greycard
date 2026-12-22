@@ -69,6 +69,17 @@ pub fn cell_width(aspect: f32, photo: f32) -> f32 {
     (photo_width(aspect, photo) + 2.0 * RING).max(FLOOR)
 }
 
+/// What a cell has above and below its picture: the ring and the two
+/// lines, the window's `strip-cell-rest`.
+pub const CELL_REST: f32 = 2.0 * RING + 36.0;
+
+/// The cells' width in a strip that runs down the window's side, the
+/// window's `strip-column`: a 3:2 frame on its side at the pictures'
+/// height and its ring, never under [`FLOOR`].
+pub fn column(photo: f32) -> f32 {
+    ((photo * 1.5).round() + 2.0 * RING).max(FLOOR)
+}
+
 /// The cells of a strip: each one's left edge along the row, from the
 /// row's start, its width, and its picture's.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -76,9 +87,34 @@ pub struct Layout {
     lefts: Vec<f32>,
     widths: Vec<f32>,
     photos: Vec<f32>,
+    /// A strip that runs down the window's side: every cell's width
+    /// across it. `lefts` and `widths` are then how far down each cell
+    /// is and how tall.
+    across: Option<f32>,
 }
 
 impl Layout {
+    /// `count` cells one under another, the pictures `photo` high:
+    /// every cell the column's width ([`column`]) and one height, a
+    /// picture wider than the column fitted inside it.
+    pub fn upright(count: usize, photo: f32, aspect: impl Fn(usize) -> f32) -> Self {
+        let across = column(photo);
+        let tall = photo + CELL_REST;
+        Layout {
+            lefts: (0..count).map(|i| PAD + i as f32 * (tall + GAP)).collect(),
+            widths: vec![tall; count],
+            photos: (0..count)
+                .map(|i| photo_width(aspect(i), photo).min(across - 2.0 * RING))
+                .collect(),
+            across: Some(across),
+        }
+    }
+
+    /// The cells' width across a strip that runs down the side.
+    pub fn across(&self) -> Option<f32> {
+        self.across
+    }
+
     /// `count` cells, row `i`'s picture of shape `aspect(i)`, the
     /// pictures `photo` high.
     pub fn new(count: usize, photo: f32, aspect: impl Fn(usize) -> f32) -> Self {
@@ -98,6 +134,7 @@ impl Layout {
             lefts,
             widths,
             photos,
+            across: None,
         }
     }
 
@@ -120,7 +157,7 @@ impl Layout {
     /// sharp; and the picture's width inside the ring.
     pub fn photo(&self, row: i32) -> Option<(f32, f32)> {
         let r = usize::try_from(row).ok()?;
-        let (w, p) = (*self.widths.get(r)?, self.photos[r]);
+        let (w, p) = (self.across.unwrap_or(*self.widths.get(r)?), self.photos[r]);
         Some((((w - p - 2.0 * RING) / 2.0).floor(), p))
     }
 

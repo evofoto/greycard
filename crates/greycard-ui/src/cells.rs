@@ -91,7 +91,7 @@ struct Shape {
     pending: Vec<(usize, f32)>,
     serial: i32,
     cache: Option<(Key, Rc<grid::Layout>)>,
-    strip: Option<((i32, u32), Rc<strip::Layout>)>,
+    strip: Option<((i32, u32, bool), Rc<strip::Layout>)>,
     /// The strip's pictures' height as last seen, to lay the strip out
     /// at when the height changes and hold it still against.
     strip_photo: Option<f32>,
@@ -407,6 +407,15 @@ pub(crate) fn layout(
     made
 }
 
+/// The strip laid out along the window's foot, or down its side.
+fn strip_made(aspects: &[f32], photo: f32, upright: bool) -> strip::Layout {
+    if upright {
+        strip::Layout::upright(aspects.len(), photo, |i| aspects[i])
+    } else {
+        strip::Layout::new(aspects.len(), photo, |i| aspects[i])
+    }
+}
+
 /// The strip's layout of the rows by their shapes, at the pictures'
 /// height the window has now: the one last made when neither has
 /// changed since, else made now.
@@ -414,7 +423,8 @@ pub(crate) fn strip_layout(app: &App) -> Rc<strip::Layout> {
     let photo = app.get_strip_photo();
     let shared = shared(app);
     let mut store = shared.shape.borrow_mut();
-    let key = (store.serial, photo.to_bits());
+    let upright = app.get_strip_left();
+    let key = (store.serial, photo.to_bits(), upright);
     if let Some((made_at, l)) = &store.strip
         && *made_at == key
     {
@@ -424,7 +434,7 @@ pub(crate) fn strip_layout(app: &App) -> Rc<strip::Layout> {
     // strip still against.
     store.strip_photo.get_or_insert(photo);
     let aspects = &store.aspects;
-    let made = Rc::new(strip::Layout::new(aspects.len(), photo, |i| aspects[i]));
+    let made = Rc::new(strip_made(aspects, photo, upright));
     store.strip = Some((key, made.clone()));
     made
 }
@@ -442,9 +452,7 @@ pub(crate) fn strip_resized(app: &App) -> Option<Rc<strip::Layout>> {
         return None;
     }
     let aspects = &store.aspects;
-    Some(Rc::new(strip::Layout::new(aspects.len(), was, |i| {
-        aspects[i]
-    })))
+    Some(Rc::new(strip_made(aspects, was, app.get_strip_left())))
 }
 
 /// The layout's number moved on with no shape changed: the strip's

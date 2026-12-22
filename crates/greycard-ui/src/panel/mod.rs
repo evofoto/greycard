@@ -75,6 +75,7 @@ pub(crate) mod viewport;
 pub(crate) mod visited;
 pub(crate) mod window_events;
 pub(crate) mod words;
+pub(crate) mod workspace;
 
 /// One figure of a sheet's `Tally`: a value over its name, dimmed when
 /// `quiet` (none of it, or left out).

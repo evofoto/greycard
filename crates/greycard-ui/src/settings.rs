@@ -178,6 +178,17 @@ pub struct Settings {
     /// shows the frame with one either side (`strip::Layout`). Off by
     /// default. Written as the switch is flipped.
     pub strip_centered: bool,
+    /// Whether the modules stand in the top bar rather than in the left
+    /// strip. Off by default. Written as the switch is flipped.
+    pub modules_top: bool,
+    /// Whether the filmstrip runs down the left side rather than along
+    /// the foot. Off by default. Written as the switch is flipped.
+    pub strip_left: bool,
+    /// Develop's tabs and sections put away, as `panel::workspace` keys
+    /// them ("tool/film", "develop/demosaic"). A key it does not have
+    /// is dropped as the list is next written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts_away: Vec<String>,
     /// The grid's cell, logical pixels: the zoom it was left at.
     pub grid_cell: f32,
     /// Whether Ctrl and the wheel size the grid's cells. On by
@@ -1103,6 +1114,9 @@ impl Default for Settings {
             shares: Default::default(),
             one_section: false,
             strip_centered: false,
+            modules_top: false,
+            strip_left: false,
+            parts_away: Vec::new(),
             grid_cell: crate::grid::CELL,
             grid_wheel: true,
             info_expanded: false,
@@ -1939,6 +1953,9 @@ mod tests {
             shares: [("presets".to_string(), 1.5), ("history".to_string(), 0.5)].into(),
             one_section: true,
             strip_centered: true,
+            modules_top: true,
+            strip_left: true,
+            parts_away: vec!["develop/demosaic".into()],
             grid_cell: 256.0,
             grid_wheel: false,
             info_expanded: true,

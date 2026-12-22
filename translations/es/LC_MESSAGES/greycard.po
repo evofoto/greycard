@@ -12252,6 +12252,37 @@ msgid "the release page is open in the browser: {url}"
 msgstr "la página de la versión está abierta en el navegador: {url}"
 
 #, fuzzy
+
+msgid "Customize workspace"
+msgstr "Personalizar el espacio de trabajo"
+
+msgid "LAYOUT"
+msgstr "DISPOSICIÓN"
+
+msgid "Modules in the top bar"
+msgstr "Módulos en la barra superior"
+
+msgid "Filmstrip on the left"
+msgstr "Tira de fotos a la izquierda"
+
+msgid "Show all"
+msgstr "Mostrar todo"
+
+msgid "TABS"
+msgstr "PESTAÑAS"
+
+msgid "EDIT SECTIONS"
+msgstr "SECCIONES DE EDITAR"
+
+msgid "CROP SECTIONS"
+msgstr "SECCIONES DE RECORTAR"
+
+msgid "EFFECTS SECTIONS"
+msgstr "SECCIONES DE EFECTOS"
+
+msgid "FILM SECTIONS"
+msgstr "SECCIONES DE PELÍCULA"
+
 #~| msgid ""
 #~| "Hide the panels and the filmstrip, and bring them back (in the grid, the "
 #~| "sidebars; in the lightbox, the left pane)"

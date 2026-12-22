@@ -755,6 +755,15 @@ export struct TextRun {
 }
 
 /// One entry in the left module strip or right tool strip.
+/// One row of the workspace menu: a group's heading, or a tab or a
+/// section of Develop with whether it is on show.
+export struct WorkspacePart {
+    key: string,
+    name: string,
+    heading: bool,
+    on: bool,
+}
+
 export struct SidebarEntry {
     id: string,
     name: string,

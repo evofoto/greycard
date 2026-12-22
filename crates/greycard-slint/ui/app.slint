@@ -31,9 +31,11 @@ export { StripMarks } from "stores/marks.slint";
 export { MaskHandles, MaskPin, MasksState, PinIcon } from "stores/masks.slint";
 export { FilterPresetState, FilterState } from "stores/filters.slint";
 export { ExportMenuState } from "stores/export-menu.slint";
+export { WorkspaceState } from "stores/workspace.slint";
 export { ToastItem, ToastKind, ToastState } from "stores/toast.slint";
 import { ToastHost } from "kit/mod.slint";
 import { ExportMenuState } from "stores/export-menu.slint";
+import { WorkspaceState } from "stores/workspace.slint";
 import { MenuOption } from "kit/dropdown.slint";
 export { MenuOption } from "kit/dropdown.slint";
 export { MenuState } from "kit/menu.slint";
@@ -70,7 +72,7 @@ import { SettingsSheet } from "panel/settings-sheet.slint";
 export { LanguageWords } from "panel/settings-sheet.slint";
 import { GridSheet } from "panel/grid.slint";
 import { LoadingCard } from "panel/loading.slint";
-import { Filmstrip } from "panel/strip.slint";
+import { Filmstrip, FilmstripHead } from "panel/strip.slint";
 import { StripBar } from "panel/strip-bar.slint";
 import { Viewport } from "panel/viewport.slint";
 import { FrameMenu } from "panel/frame-menu.slint";
@@ -125,7 +127,7 @@ export component App inherits Window {
     out property <length> strip-area-top: strip.absolute-position.y - root.strip-head-h;
     out property <length> strip-area-wide: strip.width;
     out property <length> strip-area-high:
-        (root.strip-hidden || root.lightbox || root.sheet-open())
+        (root.strip-hidden || root.strip-left || root.lightbox || root.sheet-open())
             ? 0px : root.strip-head-h + strip.height;
     /// The picture's view in the window, in logical pixels, used by
     /// `window_events` to show the mask shapes' pins and handles on hover.
@@ -520,13 +522,22 @@ export component App inherits Window {
     property <bool> strip-clicked-menu;
     /// How far the strip is scrolled along, and its width: what Rust
     /// holds still when shapes come in.
-    out property <length> strip-scroll: -strip.content-x;
-    out property <length> strip-view: strip.width;
+    out property <length> strip-scroll: -strip.along;
+    out property <length> strip-view: strip.view-len;
+    /// The filmstrip down the left side (`WorkspaceState`): the layout's
+    /// number moves on, and the strip is laid afresh along its new way.
+    out property <bool> strip-left: WorkspaceState.strip-left;
+    callback strip-turned();
+    changed strip-left => {
+        root.ceilings();
+        root.strip-turned();
+        root.strip-relay();
+    }
     /// The strip scrolled to `to` along the row, held to its range,
     /// and what it shows said: the scroll Rust works out to keep the
     /// view still under shapes that come in after the layout.
     public function strip-hold(to: length) {
-        strip.content-x = min(0px, max(strip.width - strip.content-width, -to));
+        strip.along-to(min(0px, max(strip.view-len - strip.content-len, -to)));
         root.strip-report();
     }
     /// The frames the strip shows now, first and last, so their
@@ -544,7 +555,7 @@ export component App inherits Window {
     /// scrolls to the clamp. `strip-relay` does the real reveal
     /// once the strip has a width.
     function strip-reveal() {
-        if (strip.width <= 0px) { return; }
+        if (strip.view-len <= 0px) { return; }
         // With nothing chosen the strip stays where it is, and still
         // says what it shows: its cells are made from what it says.
         if (root.selected >= 0) {
@@ -561,8 +572,8 @@ export component App inherits Window {
                 strip-center-wait.restart();
             }
             let centered = root.strip-centered && !clicked;
-            let wanted = root.strip-reveal-to(-strip.content-x, strip.width, root.selected, clicked, centered, root.grid-shape);
-            strip.content-x = min(0px, max(strip.width - strip.content-width, -wanted));
+            let wanted = root.strip-reveal-to(-strip.along, strip.view-len, root.selected, clicked, centered, root.grid-shape);
+            strip.along-to(min(0px, max(strip.view-len - strip.content-len, -wanted)));
         }
         root.strip-report();
     }
@@ -584,7 +595,7 @@ export component App inherits Window {
     /// intermediate width, and a least-scroll from that one leaves
     /// the frame at an arbitrary place in the settled strip.
     function strip-relay() {
-        strip.content-x = 0px;
+        strip.along-to(0px);
         root.strip-reveal();
     }
     /// The same list changed in place, frames deleted or moved away,
@@ -601,14 +612,14 @@ export component App inherits Window {
             root.strip-relay();
             return;
         }
-        strip.content-x = min(0px, max(strip.width - strip.content-width, strip.content-x));
+        strip.along-to(min(0px, max(strip.view-len - strip.content-len, strip.along)));
         root.strip-reveal();
     }
     /// Tell Rust which frames are on screen. Sent on every move; the
     /// Rust side drops a repeat of the range it last acted on.
     function strip-report() {
-        if (root.thumbs.length == 0 || strip.width <= 0px || root.strip-hidden) { return; }
-        let span = root.strip-shown(-strip.content-x, strip.width, root.grid-shape);
+        if (root.thumbs.length == 0 || strip.view-len <= 0px || root.strip-hidden) { return; }
+        let span = root.strip-shown(-strip.along, strip.view-len, root.grid-shape);
         root.strip-range(span.first, span.last);
     }
 
@@ -968,9 +979,9 @@ export component App inherits Window {
             root.grid-report();
             return root.grid-scroll != was;
         }
-        let was = strip.content-x;
-        strip.content-x = min(0px, max(strip.width - strip.content-width, strip.content-x - by));
-        return strip.content-x != was;
+        let was = strip.along;
+        strip.along-to(min(0px, max(strip.view-len - strip.content-len, strip.along - by)));
+        return strip.along != was;
     }
     /// How many cells the strip and the grid have made, for
     /// `--time-scroll`'s line.
@@ -4230,7 +4241,9 @@ export component App inherits Window {
         root.left-most = max(240px, root.width / 3);
         root.right-most = max(334px, root.width / 3);
         root.strip-photo-most = max(root.strip-photo-default,
-            root.height / 3 - root.strip-top-pad - root.strip-cell-rest - root.strip-foot);
+            root.strip-left
+                ? (root.width / 4 - root.strip-top-pad - 2 * root.strip-ring - root.strip-foot) / 1.5
+                : root.height / 3 - root.strip-top-pad - root.strip-cell-rest - root.strip-foot);
         // And the rows a menu fed from a list shows, and the room
         // for a submenu.
         MenuFit.window-height = root.height;
@@ -4255,13 +4268,26 @@ export component App inherits Window {
     changed right-w => { LabelColumn.panel-width = root.right-w; }
     // The strip's foot grows with the scroll bar's size, so a wider
     // thumb still keeps off the frames.
-    out property <length> strip-h: root.strip-hidden ? 0px : root.strip-top-pad + root.strip-cell-h + root.strip-foot;
+    out property <length> strip-h: root.strip-hidden || root.strip-left ? 0px : root.strip-top-pad + root.strip-cell-h + root.strip-foot;
     /// Filmstrip header bar height; collapses with the strip.
-    out property <length> strip-head-h: root.strip-hidden ? 0px : 34px;
+    out property <length> strip-head-h: root.strip-hidden || root.strip-left ? 0px : 34px;
+    /// The filmstrip's cells and its whole width when it runs down the
+    /// left side: a 3:2 frame on its side at the pictures' height, never
+    /// under the row's least cell (`strip::column`). Put away, the width
+    /// is its handle's.
+    property <length> strip-column: max(124px, round(root.strip-photo / 1px * 1.5) * 1px + 2 * root.strip-ring);
+    out property <length> strip-side-w: !root.strip-left ? 0px
+        : root.strip-hidden ? (root.lightbox ? 0px : Theme.edge-handle)
+        : root.strip-top-pad + root.strip-column + root.strip-foot;
+    /// The module strip's width: none with the modules in the top bar.
+    out property <length> modules-w: root.lightbox || root.modules-hidden || WorkspaceState.modules-top
+        ? 0px : Theme.sidebar-strip;
     /// Combined height of the filmstrip and its header bar.
     out property <length> strip-room: root.strip-h + root.strip-head-h;
     /// Bottom expand handle height when the filmstrip is hidden.
-    out property <length> edge-b: root.strip-hidden && !root.lightbox ? Theme.edge-handle : 0px;
+    out property <length> edge-b: root.strip-hidden && !root.lightbox && !root.strip-left ? Theme.edge-handle : 0px;
+    /// Set to open the top bar's workspace menu; cleared at once.
+    in-out property <bool> workspace-shown;
     callback recent-cleared();
     pure function all-hidden() -> bool {
         return root.left-hidden && root.right-hidden && root.strip-hidden;
@@ -4319,12 +4345,13 @@ export component App inherits Window {
     /// The left edge's handle: for the left panel put away, or the
     /// module strip (none in the lightbox).
     out property <bool> left-handle-shown: !root.lightbox
-        && (root.left-hidden || root.modules-hidden);
+        && (root.left-hidden || (root.modules-hidden && !WorkspaceState.modules-top));
     /// Left edge of the main body: the module strip, plus the left edge
     /// handle while the panel or the strip is hidden.
     out property <length> edge-l: root.foot-l + (root.left-handle-shown ? Theme.edge-handle : 0px);
-    /// Left edge of the filmstrip: module strip only (the left handle stops above the filmstrip).
-    out property <length> foot-l: root.lightbox || root.modules-hidden ? 0px : Theme.sidebar-strip;
+    /// Left edge of the filmstrip along the foot: the module strip, and
+    /// the filmstrip itself when it runs down the left side.
+    out property <length> foot-l: root.modules-w + root.strip-side-w;
     /// Right edge of the filmstrip: the tool strip only.
     out property <length> foot-r: root.lightbox || root.tools-hidden ? 0px : Theme.sidebar-strip;
     /// Right edge of the main body: the tool strip, or its handle while
@@ -6238,7 +6265,7 @@ export component App inherits Window {
                 let end = chord == "End" || chord == "Shift+End" || chord == "Ctrl+End"
                     || chord == "Ctrl+Shift+End";
                 root.step-end(end, shift);
-                strip.content-x = end ? min(0px, strip.width - strip.content-width) : 0px;
+                strip.along-to(end ? min(0px, strip.view-len - strip.content-len) : 0px);
                 return EventResult.accept;
             }
             // Every frame shown, in the strip, the grid and the
@@ -6991,6 +7018,10 @@ export component App inherits Window {
                                     min(0px, panel-view.visible-height - panel-view.content-height), 0px);
                             }
                             for section[i] in root.develop-order: slot := SectionSlot {
+                                // The section's name, or none where the user has put
+                                // it away; a mask keeps every section of its own.
+                                property <string> here: root.shown-tab == "Develop"
+                                    && WorkspaceState.away("develop", section, WorkspaceState.revision) ? "" : section;
                                 index: i;
                                 drag: develop-stack.state;
                                 consider(at, top) => { develop-stack.consider(at, top); }
@@ -7090,7 +7121,7 @@ export component App inherits Window {
                                     renamed => { root.renamed(); }
                                     view-changed => { root.view-changed(); }
                                 }
-                                if section == "look" && root.shown-tab == "Develop": LookSection {
+                                if slot.here == "look" && root.shown-tab == "Develop": LookSection {
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7124,7 +7155,7 @@ export component App inherits Window {
                                     match-asked => { root.match-asked(); }
                                     view-changed => { root.view-changed(); }
                                 }
-                                if section == "white-balance" && root.shown-tab == "Develop": WhiteBalanceSection {
+                                if slot.here == "white-balance" && root.shown-tab == "Develop": WhiteBalanceSection {
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7188,7 +7219,7 @@ export component App inherits Window {
                                     monochrome: root.monochrome-open;
                                     develop-changed => { root.view-changed(); }
                                 }
-                                if section == "camera" && root.shown-tab == "Develop": CameraSection {
+                                if slot.here == "camera" && root.shown-tab == "Develop": CameraSection {
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7213,7 +7244,7 @@ export component App inherits Window {
                                     camera-profile-group-toggled(key) => { root.camera-profile-group-toggled(key); }
                                     camera-profiles-all-changed => { root.camera-profiles-all-changed(); }
                                 }
-                                if section == "light" && (root.shown-tab == "Develop" || (root.shown-tab == "Masks" && root.target > 0)): LightSection {
+                                if slot.here == "light" && (root.shown-tab == "Develop" || (root.shown-tab == "Masks" && root.target > 0)): LightSection {
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7245,7 +7276,7 @@ export component App inherits Window {
                                     show-highlight-fill: root.target == 0 && root.highlight-fill-shown;
                                     develop-changed => { root.develop-changed(); }
                                 }
-                                if section == "color" && (root.shown-tab == "Develop" || (root.shown-tab == "Masks" && root.target > 0)): ColorSection {
+                                if slot.here == "color" && (root.shown-tab == "Develop" || (root.shown-tab == "Masks" && root.target > 0)): ColorSection {
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7264,7 +7295,7 @@ export component App inherits Window {
                                     dull: root.dull;
                                     view-changed => { root.view-changed(); }
                                 }
-                                if section == "curves" && (root.shown-tab == "Develop" || (root.shown-tab == "Masks" && root.target > 0)): CurvesSection {
+                                if slot.here == "curves" && (root.shown-tab == "Develop" || (root.shown-tab == "Masks" && root.target > 0)): CurvesSection {
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7306,7 +7337,7 @@ export component App inherits Window {
                                     parametric-changed => { root.parametric-changed(); }
                                     view-changed => { root.view-changed(); }
                                 }
-                                if section == "mixer" && (root.shown-tab == "Develop" || (root.shown-tab == "Masks" && root.target > 0)): MixerSection {
+                                if slot.here == "mixer" && (root.shown-tab == "Develop" || (root.shown-tab == "Masks" && root.target > 0)): MixerSection {
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7336,7 +7367,7 @@ export component App inherits Window {
                                 // Global only: a mask carries a look, and a
                                 // picture is mono or it is not, so this one
                                 // is not offered on the Masks tab.
-                                if section == "black-and-white" && root.shown-tab == "Develop": BlackWhiteSection {
+                                if slot.here == "black-and-white" && root.shown-tab == "Develop": BlackWhiteSection {
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7359,7 +7390,7 @@ export component App inherits Window {
                                     bw-reset => { root.bw-reset(); }
                                     view-changed => { root.view-changed(); }
                                 }
-                                if section == "grading" && (root.shown-tab == "Develop" || (root.shown-tab == "Masks" && root.target > 0)): GradingSection {
+                                if slot.here == "grading" && (root.shown-tab == "Develop" || (root.shown-tab == "Masks" && root.target > 0)): GradingSection {
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7399,7 +7430,7 @@ export component App inherits Window {
                                 // and a look's, so the global picture and
                                 // every mask can carry one, each with its
                                 // switch.
-                                if section == "tint" && (root.shown-tab == "Develop" || (root.shown-tab == "Masks" && root.target > 0)): TintSection {
+                                if slot.here == "tint" && (root.shown-tab == "Develop" || (root.shown-tab == "Masks" && root.target > 0)): TintSection {
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7467,7 +7498,7 @@ export component App inherits Window {
                                     detail-output-threshold-own <=> root.local-output-sharpen-threshold-own;
                                     develop-changed => { root.view-changed(); }
                                 }
-                                if section == "noise" && root.shown-tab == "Develop": NoiseSection {
+                                if slot.here == "noise" && root.shown-tab == "Develop": NoiseSection {
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7495,7 +7526,7 @@ export component App inherits Window {
                                     develop-changed => { root.develop-changed(); }
                                     merge-again => { root.merge-again(); }
                                 }
-                                if section == "lens" && root.shown-tab == "Develop": LensSection {
+                                if slot.here == "lens" && root.shown-tab == "Develop": LensSection {
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7557,7 +7588,7 @@ export component App inherits Window {
                                 // Structure of the engine's guided filter: a
                                 // develop op, so the worker runs it, after the
                                 // retouch and before the sharpen.
-                                if section == "detail" && root.shown-tab == "Develop": DetailSection {
+                                if slot.here == "detail" && root.shown-tab == "Develop": DetailSection {
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7575,7 +7606,7 @@ export component App inherits Window {
                                     detail-dehaze <=> root.detail-dehaze;
                                     develop-changed => { root.develop-changed(); }
                                 }
-                                if section == "sharpen" && root.shown-tab == "Develop": SharpenSection {
+                                if slot.here == "sharpen" && root.shown-tab == "Develop": SharpenSection {
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7599,7 +7630,7 @@ export component App inherits Window {
                                 }
                                 // The unsharp mask on the finished picture,
                                 // after the tone work: the viewport's to draw.
-                                if section == "output-sharpen" && root.shown-tab == "Develop": OutputSharpenSection {
+                                if slot.here == "output-sharpen" && root.shown-tab == "Develop": OutputSharpenSection {
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7635,7 +7666,7 @@ export component App inherits Window {
                                     local-amount <=> root.local-grain-amount;
                                     view-changed => { root.view-changed(); }
                                 }
-                                if section == "proof" && root.shown-tab == "Develop": ProofSection {
+                                if slot.here == "proof" && root.shown-tab == "Develop": ProofSection {
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7650,7 +7681,7 @@ export component App inherits Window {
                                     proof-changed => { root.proof-changed(); }
                                     choose-proof-file => { root.choose-proof-file(); }
                                 }
-                                if section == "monitor" && root.shown-tab == "Develop": MonitorSection {
+                                if slot.here == "monitor" && root.shown-tab == "Develop": MonitorSection {
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7669,7 +7700,7 @@ export component App inherits Window {
                                     canvas-names: root.canvas-names;
                                     canvas-changed => { root.canvas-changed(); }
                                 }
-                                if section == "demosaic" && root.shown-tab == "Develop": DemosaicSection {
+                                if slot.here == "demosaic" && root.shown-tab == "Develop": DemosaicSection {
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7706,7 +7737,8 @@ export component App inherits Window {
                                 root.panel-scroll = clamp(root.panel-scroll + d,
                                     min(0px, panel-view.visible-height - panel-view.content-height), 0px);
                             }
-                            for section[i] in root.crop-order: SectionSlot {
+                            for section[i] in root.crop-order: crop-slot := SectionSlot {
+                                property <string> here: WorkspaceState.away("crop", section, WorkspaceState.revision) ? "" : section;
                                 index: i;
                                 drag: crop-stack.state;
                                 consider(at, top) => { crop-stack.consider(at, top); }
@@ -7715,7 +7747,7 @@ export component App inherits Window {
                                 // them all until the guide's buttons arrived and
                                 // the perspective's own heading began to read as
                                 // a second section inside the first.
-                                if section == "crop": CropSection {
+                                if crop-slot.here == "crop": CropSection {
                                     reorderable: crop-stack.movable;
                                     reorder-started => { crop-stack.start(i); }
                                     reorder-moved(x, y) => { crop-stack.move(x, y); }
@@ -7753,7 +7785,7 @@ export component App inherits Window {
                                     guide-dropped => { root.guide-dropped(); }
                                     focus-keys => { keys.focus(); }
                                 }
-                                if section == "rotate": RotateSection {
+                                if crop-slot.here == "rotate": RotateSection {
                                     reorderable: crop-stack.movable;
                                     reorder-started => { crop-stack.start(i); }
                                     reorder-moved(x, y) => { crop-stack.move(x, y); }
@@ -7780,7 +7812,7 @@ export component App inherits Window {
                                 // The keystone: the camera's tilt, up or to the
                                 // right positive, for a lens whose focal length
                                 // is the frame's half side.
-                                if section == "perspective": PerspectiveSection {
+                                if crop-slot.here == "perspective": PerspectiveSection {
                                     reorderable: crop-stack.movable;
                                     reorder-started => { crop-stack.start(i); }
                                     reorder-moved(x, y) => { crop-stack.move(x, y); }
@@ -7880,7 +7912,8 @@ export component App inherits Window {
                                 root.panel-scroll = clamp(root.panel-scroll + d,
                                     min(0px, panel-view.visible-height - panel-view.content-height), 0px);
                             }
-                            for section[i] in root.film-order: SectionSlot {
+                            for section[i] in root.film-order: film-slot := SectionSlot {
+                                property <string> here: WorkspaceState.away("film", section, WorkspaceState.revision) ? "" : section;
                                 index: i;
                                 drag: film-stack.state;
                                 consider(at, top) => { film-stack.consider(at, top); }
@@ -7889,7 +7922,7 @@ export component App inherits Window {
                                 // picture's, with the film data or without.
                                 // Global only: a picture is a negative or it
                                 // is not, so it is not offered on the Masks tab.
-                                if section == "negative": NegativeSection {
+                                if film-slot.here == "negative": NegativeSection {
                                     reorderable: film-stack.movable;
                                     reorder-started => { film-stack.start(i); }
                                     reorder-moved(x, y) => { film-stack.move(x, y); }
@@ -7918,7 +7951,7 @@ export component App inherits Window {
                                     develop-changed => { root.develop-changed(); }
                                     apply-to-roll => { root.negative-apply-to-roll(); }
                                 }
-                                if section == "film" && root.film-shown: FilmSection {
+                                if film-slot.here == "film" && root.film-shown: FilmSection {
                                     reorderable: film-stack.movable;
                                     reorder-started => { film-stack.start(i); }
                                     reorder-moved(x, y) => { film-stack.move(x, y); }
@@ -7967,11 +8000,12 @@ export component App inherits Window {
                                 root.panel-scroll = clamp(root.panel-scroll + d,
                                     min(0px, panel-view.visible-height - panel-view.content-height), 0px);
                             }
-                            for section[i] in root.effects-order: SectionSlot {
+                            for section[i] in root.effects-order: effects-slot := SectionSlot {
+                                property <string> here: WorkspaceState.away("effects", section, WorkspaceState.revision) ? "" : section;
                                 index: i;
                                 drag: effects-stack.state;
                                 consider(at, top) => { effects-stack.consider(at, top); }
-                                if section == "vignette": VignetteSection {
+                                if effects-slot.here == "vignette": VignetteSection {
                                     reorderable: effects-stack.movable;
                                     reorder-started => { effects-stack.start(i); }
                                     reorder-moved(x, y) => { effects-stack.move(x, y); }
@@ -7991,7 +8025,7 @@ export component App inherits Window {
                                     pick-started(a) => { root.pick-started(a); }
                                     view-changed => { root.view-changed(); }
                                 }
-                                if section == "grain": GrainSection {
+                                if effects-slot.here == "grain": GrainSection {
                                     reorderable: effects-stack.movable;
                                     reorder-started => { effects-stack.start(i); }
                                     reorder-moved(x, y) => { effects-stack.move(x, y); }
@@ -8016,7 +8050,7 @@ export component App inherits Window {
                                 // op, after the Detail section and before the
                                 // sharpen, each effect a section with its own
                                 // switch.
-                                if section == "bloom": BloomSection {
+                                if effects-slot.here == "bloom": BloomSection {
                                     reorderable: effects-stack.movable;
                                     reorder-started => { effects-stack.start(i); }
                                     reorder-moved(x, y) => { effects-stack.move(x, y); }
@@ -8032,7 +8066,7 @@ export component App inherits Window {
                                     bloom-threshold <=> root.bloom-threshold;
                                     develop-changed => { root.develop-changed(); }
                                 }
-                                if section == "halation": HalationSection {
+                                if effects-slot.here == "halation": HalationSection {
                                     reorderable: effects-stack.movable;
                                     reorder-started => { effects-stack.start(i); }
                                     reorder-moved(x, y) => { effects-stack.move(x, y); }
@@ -8052,7 +8086,7 @@ export component App inherits Window {
                                     hue-circle: root.hue-circle;
                                     develop-changed => { root.develop-changed(); }
                                 }
-                                if section == "diffusion": DiffusionSection {
+                                if effects-slot.here == "diffusion": DiffusionSection {
                                     reorderable: effects-stack.movable;
                                     reorder-started => { effects-stack.start(i); }
                                     reorder-moved(x, y) => { effects-stack.move(x, y); }
@@ -8069,7 +8103,7 @@ export component App inherits Window {
                                 }
                                 // The lens blur: a develop op, after the
                                 // retouch and before the Detail section.
-                                if section == "lens-blur": LensBlurSection {
+                                if effects-slot.here == "lens-blur": LensBlurSection {
                                     reorderable: effects-stack.movable;
                                     reorder-started => { effects-stack.start(i); }
                                     reorder-moved(x, y) => { effects-stack.move(x, y); }
@@ -8135,75 +8169,110 @@ export component App inherits Window {
             }
         }
 
-        if root.strip-head-h > 0: strip-bar := StripBar {
-            height: root.strip-head-h;
-            queue-view: root.frozen;
-            open-folder-name: root.open-folder-name;
-            collections: root.collections;
-            recent-folders: root.recent-folders;
-            thumb-count: root.thumbs.length;
-            set-count: root.set-count;
-            file-name: root.strip-hovered != "" ? root.strip-hovered : root.file-name;
-            open-name: root.file-name;
-            library-root-picked(r) => { root.library-root-picked(r); }
-            collection-picked(id) => { root.collection-picked(id); }
-            recent-chosen(p) => { root.recent-chosen(p); }
-            recent-cleared => { root.recent-cleared(); }
-            menu-done => { root.menu-done(); }
-            collapse-strip => { root.strip-hidden = true; root.panes-by-hand(false, false, true); keys.focus(); }
-        }
-        // Filmstrip.
-        strip := Filmstrip {
-            hovered-name <=> root.strip-hovered;
-            height: root.strip-h;
-            visible: !root.strip-hidden;
-            thumbs: root.thumbs;
-            cells: root.strip-cells;
-            selected <=> root.selected;
-            queue-view: root.frozen;
-            frame-clicked(a, ctrl, shift) => {
-                root.commit-texts();
-                root.strip-clicked = !ctrl && !shift && a != root.selected ? a : -1;
-                root.strip-clicked-menu = false;
-                root.frame-clicked(a, ctrl, shift);
-            }
-            frame-middle-clicked(r) => {
-                if (!root.sheet-open()) { root.frame-sync-asked(r); }
-            }
-            frame-menu(r, x, y) => {
-                root.strip-clicked = r != root.selected ? r : -1;
-                root.strip-clicked-menu = true;
-                root.frame-menu-at(r, x, y, false);
-            }
-            drag-count(r) => { return root.frame-drag-count(r); }
-            frame-dropped-on-folder(src, dst) => { root.frame-dropped-on-folder(src, dst); }
-            frame-dropped-on-root(src, p) => { root.frame-dropped-on-root(src, p); }
-            frame-drag-ended => { root.frame-drag-ended(); }
-            stack-clicked(r) => { root.stack-badge(r); }
-            cell-meta(r, k, v) => { root.cell-meta(r, k, v); }
-            cell-info(r, h) => { return root.strip-cell-info(r); }
-            menu-shown => { return root.menu-shown(); }
-            ctrl-click-menu: root.ctrl-click-menu;
-            menu-at: root.grid-open ? -1 : root.menu-at;
-            meta-stars: root.meta-stars;
-            shape: root.grid-shape;
-            strip-photo: root.strip-photo;
-            strip-ring: root.strip-ring;
-            strip-pad: root.strip-top-pad;
-            cell-h: root.strip-cell-h;
-            strip-place(r, s) => { return root.strip-place(r, s); }
-            strip-length(s) => { return root.strip-length(s); }
-            strip-foot: root.strip-foot;
-            strip-relay => { root.strip-relay(); }
-            strip-renew => { root.strip-renew(); }
-            strip-report => { root.strip-report(); }
-            bar-length(a, b) => { return root.bar-length(a, b); }
-            bar-offset(a, b, c) => { return root.bar-offset(a, b, c); }
-            bar-drag(a, b, c, d) => { return root.bar-drag(a, b, c, d); }
-            bar-awake <=> root.strip-bar-awake;
-            focus-keys => { keys.focus(); }
-        }
+        // The filmstrip's room along the foot; it is drawn below.
+        Rectangle { height: root.strip-room; }
         Rectangle { height: root.edge-b; }
+    }
+
+    if root.strip-head-h > 0: strip-bar := StripBar {
+        x: root.foot-l;
+        y: root.height - root.strip-room;
+        width: root.width - root.foot-l - root.edge-r;
+        height: root.strip-head-h;
+        queue-view: root.frozen;
+        open-folder-name: root.open-folder-name;
+        collections: root.collections;
+        recent-folders: root.recent-folders;
+        thumb-count: root.thumbs.length;
+        set-count: root.set-count;
+        file-name: root.strip-hovered != "" ? root.strip-hovered : root.file-name;
+        open-name: root.file-name;
+        library-root-picked(r) => { root.library-root-picked(r); }
+        collection-picked(id) => { root.collection-picked(id); }
+        recent-chosen(p) => { root.recent-chosen(p); }
+        recent-cleared => { root.recent-cleared(); }
+        menu-done => { root.menu-done(); }
+        collapse-strip => { root.strip-hidden = true; root.panes-by-hand(false, false, true); keys.focus(); }
+    }
+    // Filmstrip.
+    strip := Filmstrip {
+        hovered-name <=> root.strip-hovered;
+        upright: root.strip-left;
+        x: root.strip-left ? root.modules-w : root.foot-l;
+        y: root.strip-left ? root.top-h + root.strip-side-head : root.height - root.strip-h;
+        width: root.strip-left ? root.strip-side-w : root.width - root.foot-l - root.edge-r;
+        height: root.strip-left ? max(0px, root.height - self.y) : root.strip-h;
+        visible: !root.strip-hidden;
+        thumbs: root.thumbs;
+        cells: root.strip-cells;
+        selected <=> root.selected;
+        queue-view: root.frozen;
+        frame-clicked(a, ctrl, shift) => {
+            root.commit-texts();
+            root.strip-clicked = !ctrl && !shift && a != root.selected ? a : -1;
+            root.strip-clicked-menu = false;
+            root.frame-clicked(a, ctrl, shift);
+        }
+        frame-middle-clicked(r) => {
+            if (!root.sheet-open()) { root.frame-sync-asked(r); }
+        }
+        frame-menu(r, x, y) => {
+            root.strip-clicked = r != root.selected ? r : -1;
+            root.strip-clicked-menu = true;
+            root.frame-menu-at(r, x, y, false);
+        }
+        drag-count(r) => { return root.frame-drag-count(r); }
+        frame-dropped-on-folder(src, dst) => { root.frame-dropped-on-folder(src, dst); }
+        frame-dropped-on-root(src, p) => { root.frame-dropped-on-root(src, p); }
+        frame-drag-ended => { root.frame-drag-ended(); }
+        stack-clicked(r) => { root.stack-badge(r); }
+        cell-meta(r, k, v) => { root.cell-meta(r, k, v); }
+        cell-info(r, h) => { return root.strip-cell-info(r); }
+        menu-shown => { return root.menu-shown(); }
+        ctrl-click-menu: root.ctrl-click-menu;
+        menu-at: root.grid-open ? -1 : root.menu-at;
+        meta-stars: root.meta-stars;
+        shape: root.grid-shape;
+        strip-photo: root.strip-photo;
+        strip-ring: root.strip-ring;
+        strip-pad: root.strip-top-pad;
+        cell-h: root.strip-cell-h;
+        strip-place(r, s) => { return root.strip-place(r, s); }
+        strip-length(s) => { return root.strip-length(s); }
+        strip-foot: root.strip-foot;
+        strip-relay => { root.strip-relay(); }
+        strip-renew => { root.strip-renew(); }
+        strip-report => { root.strip-report(); }
+        bar-length(a, b) => { return root.bar-length(a, b); }
+        bar-offset(a, b, c) => { return root.bar-offset(a, b, c); }
+        bar-drag(a, b, c, d) => { return root.bar-drag(a, b, c, d); }
+        bar-awake <=> root.strip-bar-awake;
+        focus-keys => { keys.focus(); }
+    }
+    // Down the left side the strip has a short head of its own: how
+    // many frames, and the button that puts it away.
+    property <length> strip-side-head: 30px;
+    if root.strip-left && !root.strip-hidden: strip-side-bar := FilmstripHead {
+        x: root.modules-w;
+        y: root.top-h;
+        width: root.strip-side-w;
+        height: root.strip-side-head;
+        thumb-count: root.thumbs.length;
+        set-count: root.set-count;
+        collapse-strip => { root.strip-hidden = true; root.panes-by-hand(false, false, true); keys.focus(); }
+    }
+    if root.strip-left && root.strip-hidden && !root.lightbox: strip-side-handle := EdgeStrip {
+        x: root.modules-w;
+        y: root.top-h;
+        width: root.strip-side-w;
+        height: root.height - root.top-h;
+        edge: "left";
+        inner-border: true;
+        // View menu: the filmstrip
+        label: @tr("Filmstrip");
+        // View menu: the filmstrip
+        words: @tr("Show filmstrip");
+        clicked => { root.strip-hidden = false; root.panes-by-hand(false, false, true); keys.focus(); }
     }
 
     // The Custom aspect typed and not yet accepted when a crop handle
@@ -8223,7 +8292,7 @@ export component App inherits Window {
             root.aspect-settle-due = true;
         }
     }
-    if root.strip-hidden && !root.lightbox: bottom-strip := EdgeStrip {
+    if root.strip-hidden && !root.lightbox && !root.strip-left: bottom-strip := EdgeStrip {
         x: root.foot-l;
         y: root.height - root.edge-b;
         width: root.width - root.foot-l - root.foot-r;
@@ -9036,7 +9105,19 @@ export component App inherits Window {
         dragged(d) => { root.right-size = clamp(root.size-from - d, 280px, root.right-most); }
         evened => { root.right-size = 334px; }
     }
-    if !root.strip-hidden: strip-edge := DragEdge {
+    if !root.strip-hidden && root.strip-left: strip-side-edge := DragEdge {
+        along-y: false;
+        x: root.foot-l - 4px;
+        y: root.top-h;
+        width: 4px;
+        height: root.height - root.top-h;
+        started => { root.size-from = root.strip-photo; }
+        dragged(d) => {
+            root.strip-size = clamp(root.size-from + d / 1.5, root.strip-photo-least, root.strip-photo-most);
+        }
+        evened => { root.strip-size = root.strip-photo-default; }
+    }
+    if !root.strip-hidden && !root.strip-left: strip-edge := DragEdge {
         x: root.foot-l;
         y: root.height - root.strip-room;
         width: root.width - root.foot-l - root.edge-r;
@@ -9154,8 +9235,8 @@ export component App inherits Window {
     SidebarStrip {
         x: 0;
         y: root.top-h;
-        visible: !root.lightbox && !root.modules-hidden;
-        width: root.foot-l;
+        visible: !root.lightbox && !root.modules-hidden && !WorkspaceState.modules-top;
+        width: root.modules-w;
         height: root.height - root.top-h;
         // Left module strip landmark for screen readers
         label: @tr("Modules");
@@ -9224,6 +9305,15 @@ export component App inherits Window {
         visible: !root.lightbox && !root.top-hidden;
         width: root.width;
         height: root.top-h;
+        window-height: root.height;
+        workspace-shown <=> root.workspace-shown;
+        modules: root.module-entries;
+        module-foot: root.module-foot;
+        module-lit: root.workspace;
+        module-chosen(id) => {
+            if (id == "settings") { root.settings-asked(); } else { root.workspace-asked(id); }
+            keys.focus();
+        }
         jobs: root.jobs;
         jobs-running: root.jobs-running;
         jobs-failed: root.jobs-failed;
